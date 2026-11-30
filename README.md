@@ -17,15 +17,15 @@ MVP Features
 
 - canvas
 - pencil
+- brush
 - color picker
 - eraser
 
 Nice to Have
 
 - undo/redo
-- color picker
-- brush size
+- eyedropper
 - stencils
 - shapes
-- fill bucket
 - adjustable canvas size
+- zoom tool
