@@ -1,42 +1,110 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { applyPalette, buildPalette, utils } from 'image-q'
 
-const colors = [
-  '#20252a', '#686e75', '#babfc4', '#ffffff', '#823a42', '#d84545',
-  '#e9873e', '#efcb4e', '#387954', '#6bb861', '#36928e', '#56b9cf',
-  '#28558d', '#5977d1', '#784f9c', '#d788b2',
+const defaultColors = [
+  '#000000',
+  '#C0C0C0',
+  '#808080',
+  '#FFFFFF',
+  '#800000',
+  '#FF0000',
+  '#800080',
+  '#FF00FF',
+  '#008000',
+  '#00FF00',
+  '#808000',
+  '#FFFF00',
+  '#000080',
+  '#0000FF',
+  '#008080',
+  '#00FFFF',
 ]
 
 // Drawing resolution in pixels. CSS controls the canvas size on screen.
 const width = 960
 const height = 560
+const tools = ['pencil', 'brush', 'eraser', 'fill', 'eyedropper']
+
+function toHex([red, green, blue]) {
+  return `#${[red, green, blue]
+    .map((channel) => channel.toString(16).padStart(2, '0'))
+    .join('')}`
+    .toUpperCase()
+}
 
 function App() {
   const canvasRef = useRef(null)
+  const imageInputRef = useRef(null)
+  const imageImportRequestRef = useRef(0)
   const strokeRef = useRef(null)
-  // Store the selected tool, color, and pencil size so React can update the controls.
+  // Store the selected tool, color, and brush size so React can update the controls.
   const [tool, setTool] = useState('pencil')
-  const [color, setColor] = useState(colors[0])
-  const [pencilSize, setPencilSize] = useState(3)
+  const [color, setColor] = useState(defaultColors[0])
+  const [paletteColors, setPaletteColors] = useState(defaultColors)
+  const [brushSize, setBrushSize] = useState(3)
+  const [debugOpen, setDebugOpen] = useState(false)
+  const [hoveredCoords, setHoveredCoords] = useState(null)
+  const [imageImportError, setImageImportError] = useState(null)
+  const [imageImporting, setImageImporting] = useState(false)
+  // Keep the debug panel in sync with the component state.
+  const reactState = { tool, color, paletteColors, brushSize, debugOpen, hoveredCoords, imageImportError, imageImporting }
+
+  useEffect(() => {
+    const context = canvasRef.current.getContext('2d')
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+  }, [])
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (
+        event.target instanceof HTMLElement
+        && (event.target.isContentEditable || event.target.closest('input, textarea, select'))
+      ) return
+
+      if (event.key.toLowerCase() === 'r') {
+        setColor(paletteColors[Math.floor(Math.random() * paletteColors.length)])
+        return
+      }
+
+      const selectedTool = tools[Number(event.key) - 1]
+      if (selectedTool) setTool(selectedTool)
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [paletteColors])
 
   function paint(event, stroke, point) {
     const context = event.currentTarget.getContext('2d')
-    // Erasing removes pixels and reveals the white canvas background.
-    context.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out' : 'source-over'
-    // Use the slider value for the pencil
-    context.lineWidth = stroke.tool === 'eraser' ? 20 : stroke.pencilSize
-    context.lineCap = 'round'
-    context.strokeStyle = stroke.color
-    context.fillStyle = stroke.color
-    context.beginPath()
+    const size = stroke.tool === 'eraser' ? 20 : stroke.tool === 'pencil' ? 1 : stroke.brushSize
+    context.fillStyle = stroke.tool === 'eraser' ? '#ffffff' : stroke.color
 
-    // This is how you drag and draw a line
-    if (stroke.point && (stroke.point.x !== point.x || stroke.point.y !== point.y)) {
-      context.moveTo(stroke.point.x, stroke.point.y)
-      context.lineTo(point.x, point.y)
-      context.stroke()
-    } else {
-      context.arc(point.x, point.y, context.lineWidth / 2, 0, Math.PI * 2)
-      context.fill()
+    const previous = stroke.point ?? point
+    const deltaX = point.x - previous.x
+    const deltaY = point.y - previous.y
+    const steps = Math.ceil(Math.max(Math.abs(deltaX), Math.abs(deltaY)))
+    for (let step = 0; step <= steps; step++) {
+      const progress = steps === 0 ? 0 : step / steps
+      const x = previous.x + deltaX * progress
+      const y = previous.y + deltaY * progress
+      if (stroke.tool !== 'eraser') {
+        const left = Math.floor(x - size / 2)
+        const top = Math.floor(y - size / 2)
+        const radius = Math.max(0.5, size / 2 - 0.25)
+        for (let pixelY = 0; pixelY < size; pixelY++) {
+          for (let pixelX = 0; pixelX < size; pixelX++) {
+            const offsetX = pixelX + 0.5 - size / 2
+            const offsetY = pixelY + 0.5 - size / 2
+            if (offsetX * offsetX + offsetY * offsetY <= radius * radius) {
+              context.fillRect(left + pixelX, top + pixelY, 1, 1)
+            }
+          }
+        }
+      } else {
+        context.fillRect(Math.floor(x - size / 2), Math.floor(y - size / 2), size, size)
+      }
     }
 
     stroke.point = point
@@ -51,20 +119,167 @@ function App() {
     }
   }
 
+  function updateHoveredCoords(point) {
+    const coords = { x: Math.floor(point.x), y: Math.floor(point.y) }
+    setHoveredCoords((current) => (
+      current?.x === coords.x && current?.y === coords.y ? current : coords
+    ))
+  }
+
+  function sampleColor(point) {
+    const x = Math.max(0, Math.min(width - 1, Math.floor(point.x)))
+    const y = Math.max(0, Math.min(height - 1, Math.floor(point.y)))
+    const [red, green, blue] = canvasRef.current.getContext('2d').getImageData(x, y, 1, 1).data
+    setColor(toHex([red, green, blue]))
+  }
+
+  function importImage(event) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+
+    setImageImportError(null)
+    setImageImporting(true)
+    // Image decoding and quantization are async; only the newest import may update the canvas.
+    const requestId = ++imageImportRequestRef.current
+    const imageUrl = URL.createObjectURL(file)
+    const image = new Image()
+    image.onload = async () => {
+      try {
+        if (requestId !== imageImportRequestRef.current) return
+
+        const importedImageCanvas = document.createElement('canvas')
+        importedImageCanvas.width = width
+        importedImageCanvas.height = height
+        const importedImageContext = importedImageCanvas.getContext('2d')
+        if (!importedImageContext) throw new Error('Could not prepare the image for import.')
+
+        importedImageContext.drawImage(image, 0, 0, width, height)
+        const imageData = importedImageContext.getImageData(0, 0, width, height)
+        const pointContainer = utils.PointContainer.fromImageData(imageData)
+        const palette = await buildPalette([pointContainer], { colors: 16 })
+        const imageColors = palette.getPointContainer().getPointArray()
+          .filter((point) => point.a > 0)
+          .map((point) => toHex([point.r, point.g, point.b]))
+        const nextPaletteColors = [...new Set([...imageColors, ...defaultColors])]
+          .slice(0, defaultColors.length)
+        const quantizedImage = await applyPalette(pointContainer, palette, {
+          imageQuantization: 'floyd-steinberg',
+        })
+
+        if (requestId !== imageImportRequestRef.current) return
+
+        const canvasContext = canvasRef.current?.getContext('2d')
+        if (!canvasContext) throw new Error('Could not access the canvas to import this image.')
+
+        importedImageContext.putImageData(
+          new ImageData(new Uint8ClampedArray(quantizedImage.toUint8Array()), width, height),
+          0,
+          0,
+        )
+        canvasContext.fillStyle = '#ffffff'
+        canvasContext.fillRect(0, 0, width, height)
+        canvasContext.drawImage(importedImageCanvas, 0, 0)
+        setPaletteColors(nextPaletteColors)
+      } catch (error) {
+        if (requestId === imageImportRequestRef.current) {
+          const message = error instanceof Error ? error.message : String(error)
+          setImageImportError(`Could not process this image: ${message}`)
+        }
+      } finally {
+        URL.revokeObjectURL(imageUrl)
+        if (requestId === imageImportRequestRef.current) setImageImporting(false)
+      }
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(imageUrl)
+      if (requestId === imageImportRequestRef.current) {
+        setImageImportError('Could not load this image file.')
+        setImageImporting(false)
+      }
+    }
+    image.src = imageUrl
+  }
+
+  function fillBucket(event) {
+    const canvas = canvasRef.current
+    const context = canvas.getContext('2d')
+    const point = getPoint(event)
+    const x = Math.min(width - 1, Math.floor(point.x))
+    const y = Math.min(height - 1, Math.floor(point.y))
+    const image = context.getImageData(0, 0, width, height)
+    const { data } = image
+    const startPixel = y * width + x
+    const startOffset = startPixel * 4
+    const targetRed = data[startOffset]
+    const targetGreen = data[startOffset + 1]
+    const targetBlue = data[startOffset + 2]
+    const fill = [
+      Number.parseInt(color.slice(1, 3), 16),
+      Number.parseInt(color.slice(3, 5), 16),
+      Number.parseInt(color.slice(5, 7), 16),
+      255,
+    ]
+
+    if (targetRed === fill[0] && targetGreen === fill[1] && targetBlue === fill[2]) return
+
+    const visited = new Uint8Array(width * height)
+    const stack = new Int32Array(width * height)
+    let stackSize = 0
+
+    function addPixel(pixel) {
+      if (visited[pixel]) return
+      // Mark before enqueueing so each canvas pixel enters the stack only once.
+      visited[pixel] = 1
+      stack[stackSize++] = pixel
+    }
+
+    addPixel(startPixel)
+    while (stackSize > 0) {
+      const pixel = stack[--stackSize]
+      const offset = pixel * 4
+      const red = data[offset]
+      const green = data[offset + 1]
+      const blue = data[offset + 2]
+      if (red !== targetRed || green !== targetGreen || blue !== targetBlue) continue
+
+      data.set(fill, offset)
+      const pixelX = pixel % width
+      if (pixelX > 0) addPixel(pixel - 1)
+      if (pixelX < width - 1) addPixel(pixel + 1)
+      if (pixel >= width) addPixel(pixel - width)
+      if (pixel < width * (height - 1)) addPixel(pixel + width)
+    }
+
+    context.putImageData(image, 0, 0)
+  }
+
   function startStroke(event) {
+    const point = getPoint(event)
+    updateHoveredCoords(point)
     if (event.button !== 0 || strokeRef.current) return
+    if (tool === 'eyedropper') {
+      sampleColor(point)
+      return
+    }
+    if (tool === 'fill') {
+      fillBucket(event)
+      return
+    }
     // Keep tracking the stroke even if we leave the canvas
     event.currentTarget.setPointerCapture(event.pointerId)
-    const stroke = { pointerId: event.pointerId, tool, color, pencilSize, point: null }
+    const stroke = { pointerId: event.pointerId, tool, color, brushSize, point: null }
     strokeRef.current = stroke
-    paint(event, stroke, getPoint(event))
+    paint(event, stroke, point)
   }
 
   function moveStroke(event) {
+    const point = getPoint(event)
+    updateHoveredCoords(point)
     // Add a segment only when the pointer that started the stroke moves.
     const stroke = strokeRef.current
     if (stroke?.pointerId === event.pointerId) {
-      paint(event, stroke, getPoint(event))
+      paint(event, stroke, point)
     }
   }
 
@@ -77,17 +292,43 @@ function App() {
 
   return (
     <main>
-      <h1>Web Paint</h1>
+      <h1>
+        Web Paint
+        <button
+          type="button"
+          className="debug-toggle"
+          aria-label="Toggle debug menu"
+          aria-expanded={debugOpen}
+          aria-controls="debug-menu"
+          onClick={() => setDebugOpen((isOpen) => !isOpen)}
+        >
+          ?
+        </button>
+      </h1>
+      {debugOpen && (
+        <section id="debug-menu" className="debug-menu" aria-label="React state">
+          <p>Press <em>R</em> to select a random color.</p>
+          <p>Use the number keys to select tools.</p>
+          <pre>{JSON.stringify(reactState, null, 2)}</pre>
+        </section>
+      )}
 
       <div className="editor">
         <div className="tools">
           <button type="button" className={tool === 'pencil' ? 'selected' : ''} onClick={() => setTool('pencil')}>
             <span className="pencil-icon" aria-hidden="true" />
-            Pencil
+          </button>
+          <button type="button" className={tool === 'brush' ? 'selected' : ''} onClick={() => setTool('brush')}>
+            <span className="brush-icon" aria-hidden="true" />
           </button>
           <button type="button" className={tool === 'eraser' ? 'selected' : ''} onClick={() => setTool('eraser')}>
             <span className="eraser-icon" aria-hidden="true" />
-            Eraser
+          </button>
+          <button type="button" className={tool === 'fill' ? 'selected' : ''} onClick={() => setTool('fill')}>
+            <span className="fill-icon" aria-hidden="true" />
+          </button>
+          <button type="button" className={tool === 'eyedropper' ? 'selected' : ''} onClick={() => setTool('eyedropper')}>
+            <span className="eyedropper-icon" aria-hidden="true" />
           </button>
         </div>
 
@@ -105,17 +346,28 @@ function App() {
             }}
             onPointerCancel={endStroke}
             onLostPointerCapture={endStroke}
+            onPointerLeave={() => {
+              if (!strokeRef.current) setHoveredCoords(null)
+            }}
           />
         </div>
       </div>
 
       <div className="color-bar">
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          aria-label="Choose image to import"
+          hidden
+          onChange={importImage}
+        />
         <label className="color-picker">
           <input type="color" value={color} onChange={(event) => setColor(event.target.value)} />
           Color
         </label>
         <div className="palette" role="group" aria-label="Preset colors">
-          {colors.map((swatch) => (
+          {paletteColors.map((swatch) => (
             <button
               key={swatch}
               type="button"
@@ -127,17 +379,26 @@ function App() {
           ))}
         </div>
         <label>
-          Pencil size
+          Brush size
           <input
             type="range"
             min="1"
             max="30"
-            value={pencilSize}
-            onChange={(event) => setPencilSize(event.target.valueAsNumber)}
+            value={brushSize}
+            onChange={(event) => setBrushSize(event.target.valueAsNumber)}
           />
-          <span>{pencilSize} px</span>
+          <span>{brushSize} px</span>
         </label>
+        <button
+          type="button"
+          className="import-image-button"
+          disabled={imageImporting}
+          onClick={() => imageInputRef.current?.click()}
+        >
+          {imageImporting ? 'Processing image...' : 'Import image'}
+        </button>
       </div>
+      {imageImportError && <p className="import-image-error" role="alert">{imageImportError}</p>}
     </main>
   )
 }
