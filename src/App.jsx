@@ -21,8 +21,8 @@ const defaultColors = [
 ]
 
 // Drawing resolution in pixels. CSS controls the canvas size on screen.
-const width = 960
-const height = 560
+const width = 1200
+const height = 800
 const tools = ['pencil', 'brush', 'eraser', 'fill', 'eyedropper']
 
 function toHex([red, green, blue]) {
@@ -40,14 +40,23 @@ function App() {
   // Store the selected tool, color, and brush size so React can update the controls.
   const [tool, setTool] = useState('pencil')
   const [color, setColor] = useState(defaultColors[0])
-  const [paletteColors, setPaletteColors] = useState(defaultColors)
+  const [imagePaletteColors, setImagePaletteColors] = useState([])
   const [brushSize, setBrushSize] = useState(3)
   const [debugOpen, setDebugOpen] = useState(false)
   const [hoveredCoords, setHoveredCoords] = useState(null)
   const [imageImportError, setImageImportError] = useState(null)
   const [imageImporting, setImageImporting] = useState(false)
   // Keep the debug panel in sync with the component state.
-  const reactState = { tool, color, paletteColors, brushSize, debugOpen, hoveredCoords, imageImportError, imageImporting }
+  const reactState = {
+    tool,
+    color,
+    imagePaletteColors,
+    brushSize,
+    debugOpen,
+    hoveredCoords,
+    imageImportError,
+    imageImporting,
+  }
 
   useEffect(() => {
     const context = canvasRef.current.getContext('2d')
@@ -64,6 +73,7 @@ function App() {
       ) return
 
       if (event.key.toLowerCase() === 'r') {
+        const paletteColors = [...defaultColors, ...imagePaletteColors]
         setColor(paletteColors[Math.floor(Math.random() * paletteColors.length)])
         return
       }
@@ -74,7 +84,7 @@ function App() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [paletteColors])
+  }, [imagePaletteColors])
 
   function paint(event, stroke, point) {
     const context = event.currentTarget.getContext('2d')
@@ -154,15 +164,24 @@ function App() {
         const importedImageContext = importedImageCanvas.getContext('2d')
         if (!importedImageContext) throw new Error('Could not prepare the image for import.')
 
-        importedImageContext.drawImage(image, 0, 0, width, height)
+        importedImageContext.fillStyle = '#ffffff'
+        importedImageContext.fillRect(0, 0, width, height)
+        const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight)
+        const scaledWidth = image.naturalWidth * scale
+        const scaledHeight = image.naturalHeight * scale
+        importedImageContext.drawImage(
+          image,
+          (width - scaledWidth) / 2,
+          (height - scaledHeight) / 2,
+          scaledWidth,
+          scaledHeight,
+        )
         const imageData = importedImageContext.getImageData(0, 0, width, height)
         const pointContainer = utils.PointContainer.fromImageData(imageData)
         const palette = await buildPalette([pointContainer], { colors: 16 })
         const imageColors = palette.getPointContainer().getPointArray()
           .filter((point) => point.a > 0)
           .map((point) => toHex([point.r, point.g, point.b]))
-        const nextPaletteColors = [...new Set([...imageColors, ...defaultColors])]
-          .slice(0, defaultColors.length)
         const quantizedImage = await applyPalette(pointContainer, palette, {
           imageQuantization: 'floyd-steinberg',
         })
@@ -180,7 +199,7 @@ function App() {
         canvasContext.fillStyle = '#ffffff'
         canvasContext.fillRect(0, 0, width, height)
         canvasContext.drawImage(importedImageCanvas, 0, 0)
-        setPaletteColors(nextPaletteColors)
+        setImagePaletteColors(imageColors)
       } catch (error) {
         if (requestId === imageImportRequestRef.current) {
           const message = error instanceof Error ? error.message : String(error)
@@ -199,6 +218,13 @@ function App() {
       }
     }
     image.src = imageUrl
+  }
+
+  function exportCanvas() {
+    const link = document.createElement('a')
+    link.download = 'web-paint.png'
+    link.href = canvasRef.current.toDataURL('image/png')
+    link.click()
   }
 
   function fillBucket(event) {
@@ -366,17 +392,33 @@ function App() {
           <input type="color" value={color} onChange={(event) => setColor(event.target.value)} />
           Color
         </label>
-        <div className="palette" role="group" aria-label="Preset colors">
-          {paletteColors.map((swatch) => (
-            <button
-              key={swatch}
-              type="button"
-              style={{ backgroundColor: swatch }}
-              aria-label={swatch}
-              className={color === swatch ? 'selected' : ''}
-              onClick={() => setColor(swatch)}
-            />
-          ))}
+        <div className="palette-groups">
+          <div className="palette" role="group" aria-label="Base colors">
+            {defaultColors.map((swatch) => (
+              <button
+                key={swatch}
+                type="button"
+                style={{ backgroundColor: swatch }}
+                aria-label={swatch}
+                className={color === swatch ? 'selected' : ''}
+                onClick={() => setColor(swatch)}
+              />
+            ))}
+          </div>
+          {imagePaletteColors.length > 0 && (
+            <div className="palette" role="group" aria-label="Image colors">
+              {imagePaletteColors.map((swatch, index) => (
+                <button
+                  key={`${swatch}-${index}`}
+                  type="button"
+                  style={{ backgroundColor: swatch }}
+                  aria-label={`Image color ${swatch}`}
+                  className={color === swatch ? 'selected' : ''}
+                  onClick={() => setColor(swatch)}
+                />
+              ))}
+            </div>
+          )}
         </div>
         <label>
           Brush size
@@ -389,14 +431,19 @@ function App() {
           />
           <span>{brushSize} px</span>
         </label>
-        <button
-          type="button"
-          className="import-image-button"
-          disabled={imageImporting}
-          onClick={() => imageInputRef.current?.click()}
-        >
-          {imageImporting ? 'Processing image...' : 'Import image'}
-        </button>
+        <div className="image-actions">
+          <button
+            type="button"
+            className="import-image-button"
+            disabled={imageImporting}
+            onClick={() => imageInputRef.current?.click()}
+          >
+            {imageImporting ? 'Processing...' : 'Import'}
+          </button>
+          <button type="button" className="export-image-button" onClick={exportCanvas}>
+            Export
+          </button>
+        </div>
       </div>
       {imageImportError && <p className="import-image-error" role="alert">{imageImportError}</p>}
     </main>
