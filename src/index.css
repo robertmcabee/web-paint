@@ -109,8 +109,10 @@ button {
 .eraser-icon,
 .fill-icon,
 .eyedropper-icon {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
 }
 
 .eraser-icon {
@@ -183,14 +185,57 @@ canvas.brush {
   box-shadow: var(--raised);
 }
 
-.import-image-button {
-  margin-left: auto;
+.import-image-button,
+.export-image-button {
   padding: 7px 10px;
   background: #dadbd5;
   box-shadow: var(--raised);
 }
 
-.import-image-button:active {
+.history-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.image-actions .history-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 34px;
+  height: 32px;
+  padding: 5px;
+  background: #dadbd5;
+  box-shadow: var(--raised);
+}
+
+.history-button img {
+  width: 20px;
+  height: 20px;
+}
+
+.redo-button img {
+  transform: scaleX(-1);
+}
+
+.history-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.image-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.image-actions button {
+  min-width: 90px;
+}
+
+.import-image-button:active,
+.export-image-button:active,
+.history-button:not(:disabled):active {
   box-shadow: var(--pressed);
 }
 
@@ -207,6 +252,12 @@ canvas.brush {
   border: 0;
   box-shadow: var(--pressed);
   cursor: pointer;
+}
+
+.palette-groups {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .palette {
