@@ -192,9 +192,39 @@ canvas.brush {
   box-shadow: var(--raised);
 }
 
+.history-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.image-actions .history-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 34px;
+  height: 32px;
+  padding: 5px;
+  background: #dadbd5;
+  box-shadow: var(--raised);
+}
+
+.history-button img {
+  width: 20px;
+  height: 20px;
+}
+
+.redo-button img {
+  transform: scaleX(-1);
+}
+
+.history-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .image-actions {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 6px;
   margin-left: auto;
 }
@@ -204,7 +234,8 @@ canvas.brush {
 }
 
 .import-image-button:active,
-.export-image-button:active {
+.export-image-button:active,
+.history-button:not(:disabled):active {
   box-shadow: var(--pressed);
 }
 

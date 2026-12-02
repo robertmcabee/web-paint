@@ -37,11 +37,15 @@ function App() {
   const imageInputRef = useRef(null)
   const imageImportRequestRef = useRef(0)
   const strokeRef = useRef(null)
+  const undoSnapshotRef = useRef(null)
+  const redoSnapshotRef = useRef(null)
   // Store the selected tool, color, and brush size so React can update the controls.
   const [tool, setTool] = useState('pencil')
   const [color, setColor] = useState(defaultColors[0])
   const [imagePaletteColors, setImagePaletteColors] = useState([])
   const [brushSize, setBrushSize] = useState(3)
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
   const [hoveredCoords, setHoveredCoords] = useState(null)
   const [imageImportError, setImageImportError] = useState(null)
@@ -143,6 +147,34 @@ function App() {
     setColor(toHex([red, green, blue]))
   }
 
+  function saveUndoSnapshot() {
+    const context = canvasRef.current.getContext('2d')
+    undoSnapshotRef.current = context.getImageData(0, 0, width, height)
+    redoSnapshotRef.current = null
+    setCanUndo(true)
+    setCanRedo(false)
+  }
+
+  function undoCanvas() {
+    if (!undoSnapshotRef.current) return
+    const context = canvasRef.current.getContext('2d')
+    redoSnapshotRef.current = context.getImageData(0, 0, width, height)
+    context.putImageData(undoSnapshotRef.current, 0, 0)
+    undoSnapshotRef.current = null
+    setCanUndo(false)
+    setCanRedo(true)
+  }
+
+  function redoCanvas() {
+    if (!redoSnapshotRef.current) return
+    const context = canvasRef.current.getContext('2d')
+    undoSnapshotRef.current = context.getImageData(0, 0, width, height)
+    context.putImageData(redoSnapshotRef.current, 0, 0)
+    redoSnapshotRef.current = null
+    setCanUndo(true)
+    setCanRedo(false)
+  }
+
   function importImage(event) {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
@@ -196,6 +228,7 @@ function App() {
           0,
           0,
         )
+        saveUndoSnapshot()
         canvasContext.fillStyle = '#ffffff'
         canvasContext.fillRect(0, 0, width, height)
         canvasContext.drawImage(importedImageCanvas, 0, 0)
@@ -249,6 +282,7 @@ function App() {
 
     if (targetRed === fill[0] && targetGreen === fill[1] && targetBlue === fill[2]) return
 
+    saveUndoSnapshot()
     const visited = new Uint8Array(width * height)
     const stack = new Int32Array(width * height)
     let stackSize = 0
@@ -294,6 +328,7 @@ function App() {
     }
     // Keep tracking the stroke even if we leave the canvas
     event.currentTarget.setPointerCapture(event.pointerId)
+    saveUndoSnapshot()
     const stroke = { pointerId: event.pointerId, tool, color, brushSize, point: null }
     strokeRef.current = stroke
     paint(event, stroke, point)
@@ -432,6 +467,28 @@ function App() {
           <span>{brushSize} px</span>
         </label>
         <div className="image-actions">
+          <div className="history-actions">
+            <button
+              type="button"
+              className="history-button"
+              aria-label="Undo"
+              title="Undo"
+              disabled={!canUndo}
+              onClick={undoCanvas}
+            >
+              <img src="/undo.png" alt="" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="history-button redo-button"
+              aria-label="Redo"
+              title="Redo"
+              disabled={!canRedo}
+              onClick={redoCanvas}
+            >
+              <img src="/undo.png" alt="" aria-hidden="true" />
+            </button>
+          </div>
           <button
             type="button"
             className="import-image-button"
