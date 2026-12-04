@@ -24,7 +24,7 @@ const defaultColors = [
 const width = 1200
 const height = 800
 const historyLimit = 10
-const tools = ['pencil', 'brush', 'eraser', 'fill', 'eyedropper']
+const tools = ['pencil', 'brush', 'eraser', 'fill', 'eyedropper', 'oval', 'rectangle']
 const brushSizes = [1, 3, 8, 16, 30]
 const eraserSizes = [4, 8, 12, 20]
 
@@ -139,6 +139,43 @@ function App() {
     }
 
     stroke.point = point
+  }
+
+  function drawShape(event, stroke, point) {
+    const context = event.currentTarget.getContext('2d')
+    context.putImageData(stroke.snapshot, 0, 0)
+
+    const left = Math.min(stroke.start.x, point.x)
+    const top = Math.min(stroke.start.y, point.y)
+    const right = Math.max(stroke.start.x, point.x)
+    const bottom = Math.max(stroke.start.y, point.y)
+
+    const shapeContext = stroke.maskCanvas.getContext('2d')
+    shapeContext.clearRect(0, 0, width, height)
+    shapeContext.strokeStyle = stroke.color
+    shapeContext.lineWidth = 1
+    shapeContext.beginPath()
+    if (stroke.tool === 'oval') {
+      shapeContext.ellipse(
+        (left + right) / 2,
+        (top + bottom) / 2,
+        (right - left) / 2,
+        (bottom - top) / 2,
+        0,
+        0,
+        Math.PI * 2,
+      )
+    } else {
+      shapeContext.rect(left, top, right - left, bottom - top)
+    }
+    shapeContext.stroke()
+
+    const mask = shapeContext.getImageData(0, 0, width, height)
+    for (let alpha = 3; alpha < mask.data.length; alpha += 4) {
+      mask.data[alpha] = mask.data[alpha] >= 128 ? 255 : 0
+    }
+    shapeContext.putImageData(mask, 0, 0)
+    context.drawImage(stroke.maskCanvas, 0, 0)
   }
 
   function getPoint(event) {
@@ -359,6 +396,23 @@ function App() {
     // Keep tracking the stroke even if we leave the canvas
     event.currentTarget.setPointerCapture(event.pointerId)
     saveUndoSnapshot()
+    if (tool === 'oval' || tool === 'rectangle') {
+      const context = event.currentTarget.getContext('2d')
+      const maskCanvas = document.createElement('canvas')
+      maskCanvas.width = width
+      maskCanvas.height = height
+      const stroke = {
+        pointerId: event.pointerId,
+        tool,
+        color,
+        start: point,
+        snapshot: context.getImageData(0, 0, width, height),
+        maskCanvas,
+      }
+      strokeRef.current = stroke
+      drawShape(event, stroke, point)
+      return
+    }
     const size = tool === 'eraser' ? eraserSize : tool === 'brush' ? brushSize : 1
     const tip = tool === 'brush' ? makeBrushTip(size, color) : null
     const stroke = { pointerId: event.pointerId, tool, color, size, tip, point: null }
@@ -372,7 +426,11 @@ function App() {
     // Add a segment only when the pointer that started the stroke moves.
     const stroke = strokeRef.current
     if (stroke?.pointerId === event.pointerId) {
-      paint(event, stroke, point)
+      if (stroke.tool === 'oval' || stroke.tool === 'rectangle') {
+        drawShape(event, stroke, point)
+      } else {
+        paint(event, stroke, point)
+      }
     }
   }
 
@@ -393,10 +451,10 @@ function App() {
           aria-label="Toggle debug menu"
           aria-expanded={debugOpen}
           aria-controls="debug-menu"
-            onClick={() => {
-              setHoveredCoords(null)
-              setDebugOpen((isOpen) => !isOpen)
-            }}
+          onClick={() => {
+            setHoveredCoords(null)
+            setDebugOpen((isOpen) => !isOpen)
+          }}
         >
           ?
         </button>
@@ -425,6 +483,12 @@ function App() {
           </button>
           <button type="button" className={tool === 'eyedropper' ? 'selected' : ''} onClick={() => setTool('eyedropper')}>
             <span className="eyedropper-icon" aria-hidden="true" />
+          </button>
+          <button type="button" className={tool === 'oval' ? 'selected' : ''} onClick={() => setTool('oval')}>
+            <span className="oval-icon" aria-hidden="true" />
+          </button>
+          <button type="button" className={tool === 'rectangle' ? 'selected' : ''} onClick={() => setTool('rectangle')}>
+            <span className="rectangle-icon" aria-hidden="true" />
           </button>
           {(tool === 'brush' || tool === 'eraser') && (
             <div className="size-options" role="group" aria-label={`${tool} size`}>
@@ -507,6 +571,9 @@ function App() {
           )}
         </div>
         <div className="image-actions">
+          <button type="button" className="clear-canvas-button" onClick={clearCanvas}>
+            Clear
+          </button>
           <div className="history-actions">
             <button
               type="button"
@@ -536,9 +603,6 @@ function App() {
             onClick={() => imageInputRef.current?.click()}
           >
             {imageImporting ? 'Processing...' : 'Import'}
-          </button>
-          <button type="button" className="clear-canvas-button" onClick={clearCanvas}>
-            Clear
           </button>
           <button type="button" className="export-image-button" onClick={exportCanvas}>
             Export
