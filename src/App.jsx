@@ -23,7 +23,31 @@ const defaultColors = [
 // Drawing resolution in pixels. CSS controls the canvas size on screen.
 const width = 1200
 const height = 800
+const historyLimit = 10
 const tools = ['pencil', 'brush', 'eraser', 'fill', 'eyedropper']
+const brushSizes = [1, 3, 8, 16, 30]
+const eraserSizes = [4, 8, 12, 20]
+
+function makeBrushTip(size, color) {
+  const tip = document.createElement('canvas')
+  tip.width = tip.height = size
+  const context = tip.getContext('2d')
+  context.fillStyle = color
+  const radius = Math.max(0.5, size / 2 - 0.25)
+
+  // Build the hard-edged tip once per stroke so fill still sees exact colors.
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const offsetX = x + 0.5 - size / 2
+      const offsetY = y + 0.5 - size / 2
+      if (offsetX * offsetX + offsetY * offsetY <= radius * radius) {
+        context.fillRect(x, y, 1, 1)
+      }
+    }
+  }
+
+  return tip
+}
 
 function toHex([red, green, blue]) {
   return `#${[red, green, blue]
@@ -37,13 +61,14 @@ function App() {
   const imageInputRef = useRef(null)
   const imageImportRequestRef = useRef(0)
   const strokeRef = useRef(null)
-  const undoSnapshotRef = useRef(null)
-  const redoSnapshotRef = useRef(null)
+  const undoHistoryRef = useRef([])
+  const redoHistoryRef = useRef([])
   // Store the selected tool, color, and brush size so React can update the controls.
   const [tool, setTool] = useState('pencil')
   const [color, setColor] = useState(defaultColors[0])
   const [imagePaletteColors, setImagePaletteColors] = useState([])
   const [brushSize, setBrushSize] = useState(3)
+  const [eraserSize, setEraserSize] = useState(20)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
@@ -56,6 +81,7 @@ function App() {
     color,
     imagePaletteColors,
     brushSize,
+    eraserSize,
     debugOpen,
     hoveredCoords,
     imageImportError,
@@ -92,7 +118,7 @@ function App() {
 
   function paint(event, stroke, point) {
     const context = event.currentTarget.getContext('2d')
-    const size = stroke.tool === 'eraser' ? 20 : stroke.tool === 'pencil' ? 1 : stroke.brushSize
+    const { size } = stroke
     context.fillStyle = stroke.tool === 'eraser' ? '#ffffff' : stroke.color
 
     const previous = stroke.point ?? point
@@ -103,21 +129,12 @@ function App() {
       const progress = steps === 0 ? 0 : step / steps
       const x = previous.x + deltaX * progress
       const y = previous.y + deltaY * progress
-      if (stroke.tool !== 'eraser') {
-        const left = Math.floor(x - size / 2)
-        const top = Math.floor(y - size / 2)
-        const radius = Math.max(0.5, size / 2 - 0.25)
-        for (let pixelY = 0; pixelY < size; pixelY++) {
-          for (let pixelX = 0; pixelX < size; pixelX++) {
-            const offsetX = pixelX + 0.5 - size / 2
-            const offsetY = pixelY + 0.5 - size / 2
-            if (offsetX * offsetX + offsetY * offsetY <= radius * radius) {
-              context.fillRect(left + pixelX, top + pixelY, 1, 1)
-            }
-          }
-        }
+      const left = Math.floor(x - size / 2)
+      const top = Math.floor(y - size / 2)
+      if (stroke.tip) {
+        context.drawImage(stroke.tip, left, top)
       } else {
-        context.fillRect(Math.floor(x - size / 2), Math.floor(y - size / 2), size, size)
+        context.fillRect(left, top, size, size)
       }
     }
 
@@ -134,6 +151,7 @@ function App() {
   }
 
   function updateHoveredCoords(point) {
+    if (!debugOpen) return
     const coords = { x: Math.floor(point.x), y: Math.floor(point.y) }
     setHoveredCoords((current) => (
       current?.x === coords.x && current?.y === coords.y ? current : coords
@@ -149,30 +167,33 @@ function App() {
 
   function saveUndoSnapshot() {
     const context = canvasRef.current.getContext('2d')
-    undoSnapshotRef.current = context.getImageData(0, 0, width, height)
-    redoSnapshotRef.current = null
+    const undoHistory = undoHistoryRef.current
+    undoHistory.push(context.getImageData(0, 0, width, height))
+    // Drop the oldest snapshot to bound memory use.
+    if (undoHistory.length > historyLimit) undoHistory.shift()
+    redoHistoryRef.current.length = 0
     setCanUndo(true)
     setCanRedo(false)
   }
 
   function undoCanvas() {
-    if (!undoSnapshotRef.current) return
+    const undoHistory = undoHistoryRef.current
+    if (strokeRef.current || undoHistory.length === 0) return
     const context = canvasRef.current.getContext('2d')
-    redoSnapshotRef.current = context.getImageData(0, 0, width, height)
-    context.putImageData(undoSnapshotRef.current, 0, 0)
-    undoSnapshotRef.current = null
-    setCanUndo(false)
+    redoHistoryRef.current.push(context.getImageData(0, 0, width, height))
+    context.putImageData(undoHistory.pop(), 0, 0)
+    setCanUndo(undoHistory.length > 0)
     setCanRedo(true)
   }
 
   function redoCanvas() {
-    if (!redoSnapshotRef.current) return
+    const redoHistory = redoHistoryRef.current
+    if (strokeRef.current || redoHistory.length === 0) return
     const context = canvasRef.current.getContext('2d')
-    undoSnapshotRef.current = context.getImageData(0, 0, width, height)
-    context.putImageData(redoSnapshotRef.current, 0, 0)
-    redoSnapshotRef.current = null
+    undoHistoryRef.current.push(context.getImageData(0, 0, width, height))
+    context.putImageData(redoHistory.pop(), 0, 0)
     setCanUndo(true)
-    setCanRedo(false)
+    setCanRedo(redoHistory.length > 0)
   }
 
   function importImage(event) {
@@ -260,6 +281,15 @@ function App() {
     link.click()
   }
 
+  function clearCanvas() {
+    if (strokeRef.current) return
+
+    saveUndoSnapshot()
+    const context = canvasRef.current.getContext('2d')
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+  }
+
   function fillBucket(event) {
     const canvas = canvasRef.current
     const context = canvas.getContext('2d')
@@ -329,7 +359,9 @@ function App() {
     // Keep tracking the stroke even if we leave the canvas
     event.currentTarget.setPointerCapture(event.pointerId)
     saveUndoSnapshot()
-    const stroke = { pointerId: event.pointerId, tool, color, brushSize, point: null }
+    const size = tool === 'eraser' ? eraserSize : tool === 'brush' ? brushSize : 1
+    const tip = tool === 'brush' ? makeBrushTip(size, color) : null
+    const stroke = { pointerId: event.pointerId, tool, color, size, tip, point: null }
     strokeRef.current = stroke
     paint(event, stroke, point)
   }
@@ -361,7 +393,10 @@ function App() {
           aria-label="Toggle debug menu"
           aria-expanded={debugOpen}
           aria-controls="debug-menu"
-          onClick={() => setDebugOpen((isOpen) => !isOpen)}
+            onClick={() => {
+              setHoveredCoords(null)
+              setDebugOpen((isOpen) => !isOpen)
+            }}
         >
           ?
         </button>
@@ -391,6 +426,22 @@ function App() {
           <button type="button" className={tool === 'eyedropper' ? 'selected' : ''} onClick={() => setTool('eyedropper')}>
             <span className="eyedropper-icon" aria-hidden="true" />
           </button>
+          {(tool === 'brush' || tool === 'eraser') && (
+            <div className="size-options" role="group" aria-label={`${tool} size`}>
+              {(tool === 'eraser' ? eraserSizes : brushSizes).map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  className={size === (tool === 'eraser' ? eraserSize : brushSize) ? 'selected' : ''}
+                  aria-label={`${size} pixels`}
+                  title={`${size} px`}
+                  onClick={() => (tool === 'eraser' ? setEraserSize(size) : setBrushSize(size))}
+                >
+                  <span className={tool} style={{ width: size, height: size }} />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="workspace">
@@ -455,17 +506,6 @@ function App() {
             </div>
           )}
         </div>
-        <label>
-          Brush size
-          <input
-            type="range"
-            min="1"
-            max="30"
-            value={brushSize}
-            onChange={(event) => setBrushSize(event.target.valueAsNumber)}
-          />
-          <span>{brushSize} px</span>
-        </label>
         <div className="image-actions">
           <div className="history-actions">
             <button
@@ -496,6 +536,9 @@ function App() {
             onClick={() => imageInputRef.current?.click()}
           >
             {imageImporting ? 'Processing...' : 'Import'}
+          </button>
+          <button type="button" className="clear-canvas-button" onClick={clearCanvas}>
+            Clear
           </button>
           <button type="button" className="export-image-button" onClick={exportCanvas}>
             Export

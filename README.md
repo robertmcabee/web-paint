@@ -8,6 +8,7 @@ This is a MSPaint-like web painting tool built with React.
 2. `cd web-paint`
 3. `npm install`
 4. `npm run dev`
+5. `web-paint-project.vercel.app`
 
 Then, go to http://localhost:5173
 

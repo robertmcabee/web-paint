@@ -186,6 +186,7 @@ canvas.brush {
 }
 
 .import-image-button,
+.clear-canvas-button,
 .export-image-button {
   padding: 7px 10px;
   background: #dadbd5;
@@ -224,6 +225,7 @@ canvas.brush {
 
 .image-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-left: auto;
@@ -234,6 +236,7 @@ canvas.brush {
 }
 
 .import-image-button:active,
+.clear-canvas-button:active,
 .export-image-button:active,
 .history-button:not(:disabled):active {
   box-shadow: var(--pressed);
@@ -275,7 +278,22 @@ canvas.brush {
   box-shadow: inset 0 0 0 2px #20252a, inset 0 0 0 4px white;
 }
 
-input[type="range"] {
-  width: 112px;
-  accent-color: #365e75;
+.size-options {
+  display: grid;
+  grid-template-columns: repeat(2, 34px);
+  margin-top: 3px;
+}
+
+.size-options button {
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+
+.size-options span {
+  background: #20252a;
+}
+
+.size-options .brush {
+  border-radius: 50%;
 }
